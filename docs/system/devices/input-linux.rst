@@ -98,6 +98,41 @@ Using the event with libvirt
 libvirt passes QMP events it has no native handler for through as
 "QEMU monitor events", so no libvirt change is needed.
 
+Building and installing
+~~~~~~~~~~~~~~~~~~~~~~~
+
+libvirt probes the emulator, so the build must contain every feature
+the domain uses (SPICE, USB redirection, user networking, audio, ...).
+On Ubuntu, install the development packages first::
+
+   sudo apt install libspice-server-dev libspice-protocol-dev \
+       libusbredirparser-dev libslirp-dev libpulse-dev libasound2-dev \
+       libpipewire-0.3-dev libcap-ng-dev libudev-dev libnuma-dev
+
+Configure with ``--enable-*`` options so that a missing dependency
+fails the build rather than silently dropping the feature, and with
+``--disable-tools --disable-guest-agent`` so that only the emulator is
+installed::
+
+   mkdir build && cd build
+   ../configure --target-list=x86_64-softmmu --enable-spice \
+       --enable-spice-protocol --enable-usb-redir --enable-slirp \
+       --enable-pa --enable-alsa --enable-pipewire --enable-cap-ng \
+       --enable-libudev --enable-numa --disable-tools --disable-guest-agent
+   ninja && sudo ninja install
+
+This installs ``/usr/local/bin/qemu-system-x86_64`` and its data files
+in ``/usr/local/share/qemu``. Do not install the tools (``qemu-img``,
+``qemu-nbd``, ...) in ``/usr/local/bin``. libvirt finds them through
+``PATH``, which lists ``/usr/local/bin`` before ``/usr/bin``, so they
+replace the distribution's copies. AppArmor then refuses to run them,
+and creating a disk fails with "cannot execute binary
+/usr/local/bin/qemu-img: Permission denied". Remove any that an earlier
+install left behind.
+
+On QEMU 10.2.1 with glibc 2.43 the bundled dtc library fails to build;
+add ``--disable-fdt``, which x86 does not need.
+
 Domain XML
 ~~~~~~~~~~
 
@@ -117,11 +152,10 @@ numbers inputs by their position in the list, ``input0``, ``input1``,
      </input>
      ...
 
-libvirt probes the emulator, so the build must contain every feature the
-domain uses. If ``virsh edit`` reports an error such as "USB redirection
-is not supported by this version of QEMU", reconfigure QEMU with the
-missing feature (for example ``--enable-usb-redir``, ``--enable-spice``,
-``--enable-slirp``) and install the matching ``-dev`` packages first.
+If ``virsh edit`` reports an error such as "USB redirection is not
+supported by this version of QEMU", the build lacks a feature the domain
+uses. Install the matching ``-dev`` package and reconfigure with the
+corresponding ``--enable-*`` option.
 
 Check the id on the running guest::
 
