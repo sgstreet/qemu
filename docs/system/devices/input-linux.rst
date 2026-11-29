@@ -101,13 +101,26 @@ libvirt passes QMP events it has no native handler for through as
 Building and installing
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-libvirt probes the emulator, so the build must contain every feature
-the domain uses (SPICE, USB redirection, user networking, audio, ...).
-On Ubuntu, install the development packages first::
+Install the build in its own prefix that is not on ``PATH``, such as
+``/opt/qemu-ilg``. libvirt picks the default emulator (and helpers such
+as ``qemu-img``) through ``PATH``, where ``/usr/local/bin`` comes before
+``/usr/bin``. A copy in ``/usr/local`` therefore replaces the
+distribution's QEMU for every new guest, not only the one that needs
+the event. Symptoms are errors such as "3d acceleration is not
+supported by this QEMU binary" or "cannot execute binary
+/usr/local/bin/qemu-img: Permission denied" when creating unrelated
+guests. With a separate prefix, only domains that name it in
+``<emulator>`` use it.
+
+libvirt probes the emulator, so the build must still contain every
+feature the domains that use it need (SPICE, USB redirection, user
+networking, audio, 3D, ...). On Ubuntu, install the development
+packages first::
 
    sudo apt install libspice-server-dev libspice-protocol-dev \
        libusbredirparser-dev libslirp-dev libpulse-dev libasound2-dev \
-       libpipewire-0.3-dev libcap-ng-dev libudev-dev libnuma-dev
+       libpipewire-0.3-dev libcap-ng-dev libudev-dev libnuma-dev \
+       libvirglrenderer-dev libgbm-dev
 
 Configure with ``--enable-*`` options so that a missing dependency
 fails the build rather than silently dropping the feature, and with
@@ -115,20 +128,18 @@ fails the build rather than silently dropping the feature, and with
 installed::
 
    mkdir build && cd build
-   ../configure --target-list=x86_64-softmmu --enable-spice \
-       --enable-spice-protocol --enable-usb-redir --enable-slirp \
-       --enable-pa --enable-alsa --enable-pipewire --enable-cap-ng \
-       --enable-libudev --enable-numa --disable-tools --disable-guest-agent
+   ../configure --prefix=/opt/qemu-ilg --target-list=x86_64-softmmu \
+       --enable-spice --enable-spice-protocol --enable-usb-redir \
+       --enable-slirp --enable-pa --enable-alsa --enable-pipewire \
+       --enable-cap-ng --enable-libudev --enable-numa \
+       --enable-opengl --enable-virglrenderer \
+       --disable-tools --disable-guest-agent
    ninja && sudo ninja install
 
-This installs ``/usr/local/bin/qemu-system-x86_64`` and its data files
-in ``/usr/local/share/qemu``. Do not install the tools (``qemu-img``,
-``qemu-nbd``, ...) in ``/usr/local/bin``. libvirt finds them through
-``PATH``, which lists ``/usr/local/bin`` before ``/usr/bin``, so they
-replace the distribution's copies. AppArmor then refuses to run them,
-and creating a disk fails with "cannot execute binary
-/usr/local/bin/qemu-img: Permission denied". Remove any that an earlier
-install left behind.
+This installs ``/opt/qemu-ilg/bin/qemu-system-x86_64`` and its data
+files in ``/opt/qemu-ilg/share/qemu``. GBM, needed for 3D with SPICE,
+has no configure option and is detected automatically; check that the
+configure summary shows ``GBM: YES``.
 
 On QEMU 10.2.1 with glibc 2.43 the bundled dtc library fails to build;
 add ``--disable-fdt``, which x86 does not need.
@@ -142,7 +153,7 @@ numbers inputs by their position in the list, ``input0``, ``input1``,
 ...). The alias must start with ``ua-``::
 
    <devices>
-     <emulator>/usr/local/bin/qemu-system-x86_64</emulator>
+     <emulator>/opt/qemu-ilg/bin/qemu-system-x86_64</emulator>
      <input type="evdev">
        <source dev="/dev/input/by-id/<mouse>-event-mouse"/>
      </input>
@@ -172,12 +183,12 @@ AppArmor (Ubuntu)
 ~~~~~~~~~~~~~~~~~
 
 Ubuntu confines libvirt and each guest with AppArmor. A QEMU installed
-under ``/usr/local`` needs two local overrides, using the include hooks
+under ``/opt/qemu-ilg`` needs two local overrides, using the include hooks
 Ubuntu already provides.
 
 Allow libvirtd to run the binary::
 
-   echo '/usr/local/bin/qemu-system-* PUx,' | \
+   echo '/opt/qemu-ilg/bin/qemu-system-* PUx,' | \
        sudo tee -a /etc/apparmor.d/local/usr.sbin.libvirtd
 
 Allow the confined guest to use the binary, its data files and the evdev
@@ -185,8 +196,8 @@ nodes::
 
    sudo mkdir -p /etc/apparmor.d/local/abstractions
    sudo tee /etc/apparmor.d/local/abstractions/libvirt-qemu <<'EOF'
-   /usr/local/bin/qemu-system-* rmix,
-   /usr/local/share/qemu/** rk,
+   /opt/qemu-ilg/bin/qemu-system-* rmix,
+   /opt/qemu-ilg/share/qemu/** rk,
    /dev/input/event* rw,
    EOF
 
@@ -198,9 +209,7 @@ Reload and restart::
 libvirt's AppArmor helper does not know about evdev inputs, so the
 ``/dev/input`` rule is required. Narrow it to the specific ``eventN``
 node if you prefer. If a guest fails to start, look for denials with
-``journalctl -k | grep 'apparmor="DENIED"'``. If you use bridged
-networking through ``qemu-bridge-helper`` in ``/usr/local/libexec``, it
-needs its own rule.
+``journalctl -k | grep 'apparmor="DENIED"'``.
 
 Running a command when the grab changes (e.g. ddcutil)
 -------------------------------------------------------
